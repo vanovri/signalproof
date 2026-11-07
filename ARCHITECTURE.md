@@ -111,3 +111,7 @@ node tests/evaluate.mjs
 # Run offline provider telemetry archive audit (writes docs/benchmark_audit.json)
 node tests/analyze_benchmarks.mjs
 ```
+
+## Source crosscheck, 2026-11-08
+
+The serverless entry point checks declared length and the actual string, buffer or serialized object representation. A client-supplied Content-Length does not replace the body-size guard. Source review did not run real provider inference or hardware capture.

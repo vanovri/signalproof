@@ -1,19 +1,13 @@
-# SignalProof — Technical Debt & Performance Ledger
+# signalproof: performance and technical debt
 
-All findings below are verified directly against the current repository source files on disk with exact 1-based line numbers. Production files have not been speculatively modified.
+Source crosscheck: 2026-11-08 WIB. Locations refer to the current production files. The unified diffs below are proposals only. Production code has not been changed. No elapsed-time improvement is claimed without measurement.
 
----
+## 1. Avoid allocating a two-element split array for every CSV row
 
-## 1. Full-File Line/Column Substring Array Allocations in `parseCSV()`
+Location: engine.mjs:125-147.
 
-- **Location**: `engine.mjs` (lines `136-142`)
-- **Category**: Memory Allocation & Parsing Throughput
-- **Severity**: Medium
+parseCSV validates a bounded two-column format but line.split allocates an intermediate array for each row. Locating the only comma can remove that array allocation. Time complexity remains O(total CSV characters); string slices and final row arrays still allocate. Benchmark before assigning a throughput benefit.
 
-### Technical Analysis & Impact
-`parseCSV(text)` (`engine.mjs:136-147`) invokes `line.split(',')` on up to `LIMIT = 32768` rows, allocating 32,768 intermediate 2-element JS arrays on top of the `lines` array. Indexing the single comma delimiter via `line.indexOf(',')` eliminates 32,768 per-row array allocations.
-
-### Proposed Patch (`diff`)
 ```diff
 --- a/engine.mjs
 +++ b/engine.mjs
@@ -41,37 +35,8 @@ All findings below are verified directly against the current repository source f
      }
 ```
 
-### Verification
-Run `npm.cmd test` to verify all CSV parsing and error-row tests pass.
+Validation: Retain BOM, mixed newline, blank field, extra comma, non-finite value and exact row-number tests. Compare valid parsed rows and error messages byte-for-byte.
 
----
+## Crosscheck decisions
 
-## 2. Unconditional `JSON.stringify(body)` Re-Serialization on Pre-Parsed Objects in Serverless `handler()`
-
-- **Location**: `api/analyze.mjs` (lines `424-426`)
-- **Category**: CPU & GC Overhead
-- **Severity**: Medium
-
-### Technical Analysis & Impact
-In `handler(req, res)` (`api/analyze.mjs:398-426`), when the serverless runtime passes a pre-parsed object `req.body` alongside a valid `Content-Length` header (`<= MAX_REQUEST_BYTES`), line 424 still executes `JSON.stringify(body ?? null)` over up to 32,768 `[time_s, value]` pairs just to re-measure `Buffer.byteLength`.
-
-### Proposed Patch (`diff`)
-```diff
---- a/api/analyze.mjs
-+++ b/api/analyze.mjs
-@@ -421,7 +421,10 @@
-     } catch {
-       return res.status(400).json({ error: 'Invalid JSON.' });
-     }
--  } else if (Buffer.byteLength(JSON.stringify(body ?? null), 'utf8') > MAX_REQUEST_BYTES) {
-+  } else if (
-+    rawContentLength === undefined &&
-+    Buffer.byteLength(JSON.stringify(body ?? null), 'utf8') > MAX_REQUEST_BYTES
-+  ) {
-     return res.status(413).json({ error: 'Request exceeds 2 MB.' });
-   }
- 
-```
-
-### Verification
-Run `npm.cmd test`.
+The old API proposal trusted a supplied Content-Length to skip measuring a pre-parsed object. It has been withdrawn because that header is not a reliable substitute for enforcing the actual body-size boundary. Keep the current size guard.
