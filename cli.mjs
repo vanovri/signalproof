@@ -111,6 +111,12 @@ function buildComparison(reference, current) {
   try {
     return compareReports(reference, current);
   } catch (ex) {
+    const sameRails = reference.railMin === current.railMin && reference.railMax === current.railMax;
+    const sameSamples = reference.samples === current.samples;
+    const hasGaps = ((reference.evidence.find(e => e.id === 'E5')?.value) || 0) > 0 || ((current.evidence.find(e => e.id === 'E5')?.value) || 0) > 0;
+    const sameWindow = Math.abs(reference.duration - current.duration) <= 0.1 * Math.max(reference.duration, current.duration, 1e-9);
+    const fsDrift = Math.abs(reference.fs - current.fs) <= 0.05 * Math.max(reference.fs, current.fs);
+    if (!sameRails || !fsDrift || (!sameSamples && !(hasGaps && sameWindow))) throw ex;
     const evidence = current.evidence.map(e => {
       const before = reference.evidence.find(r => r.id === e.id);
       const afterVal = e.value;
@@ -122,7 +128,7 @@ function buildComparison(reference, current) {
     const added = current.findings.filter(f => f.id !== 'no-flags' && !reference.findings.some(c => c.id === f.id)).map(f => f.id);
     return {
       evidence: evidence.map(x => ({ id: x.id, label: x.label, unit: x.unit, before: x.before, after: x.after, primary: x.primary, reference: x.reference, delta: x.delta, deltaDisplay: x.delta === null ? 'WITHHELD' : Number(x.delta).toFixed(3) })),
-      cleared, added, notice: 'Changes describe these captures only. They do not prove a repair, a cause, or sensor accuracy.'
+      cleared, added, comparabilityWarning: ex.message, notice: 'Changes describe these captures only. They do not prove a repair, a cause, or sensor accuracy.'
     };
   }
 }
@@ -266,6 +272,10 @@ function renderComparison(comparison, primaryLabel, referenceLabel) {
     lines.push(` Added findings (in primary, not in reference): ${comparison.added.length ? comparison.added.join(', ') : '(none)'}`);
     lines.push('');
   }
+  if (comparison.comparabilityWarning) {
+    lines.push(` Comparability warning: ${comparison.comparabilityWarning}`);
+    lines.push('');
+  }
   if (comparison.notice) {
     lines.push(` Notice: ${comparison.notice}`);
     lines.push('');
@@ -328,7 +338,10 @@ async function main() {
       console.error(`Analyze error (reference): ${e.message}`);
       process.exit(1);
     }
-    comparison = buildComparison(compareReport, report);
+    try { comparison = buildComparison(compareReport, report); } catch (e) {
+      console.error(`Comparison error: ${e.message}`);
+      process.exit(1);
+    }
     if (comparison && comparison.evidence && comparison.evidence[0] && comparison.evidence[0].primary === undefined) {
       comparison.evidence = comparison.evidence.map(e => ({ ...e, primary: e.after, reference: e.before }));
     }

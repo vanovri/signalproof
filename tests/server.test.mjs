@@ -23,3 +23,72 @@ test('real HTTP server enforces origin, body limit, private-file allowlist, and 
     assert.match(page.headers.get('content-security-policy'),/connect-src 'self'/);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
+
+import http from 'node:http';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {analyze} from '../engine.mjs';
+import {validateExplanation} from '../api/analyze.mjs';
+
+test('loopback server blocks DNS rebinding Host header, enforces configured token, and hardens null/CLI edge cases', async () => {
+  const rep = analyze(demo());
+  assert.throws(() => validateExplanation(null, rep), /Invalid model summary/);
+
+  const prevToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
+  const server = createSignalProofServer('127.0.0.1');
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = server.address().port;
+  try {
+    // 1. Forged Host header (DNS rebinding simulation) without Origin -> 403
+    const rebindRes = await new Promise((resolve, reject) => {
+      const payload = JSON.stringify({rows: demo(), explain: true});
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        path: '/api/analyze',
+        method: 'POST',
+        headers: {'Host': `rebind.attacker.example:${port}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload)},
+      }, res => {
+        let data = '';
+        res.on('data', c => { data += c; });
+        res.on('end', () => resolve({status: res.statusCode, body: JSON.parse(data)}));
+      });
+      req.on('error', reject);
+      req.end(payload);
+    });
+    assert.equal(rebindRes.status, 403);
+
+    // 2. Loopback server with SIGNALPROOF_ACCESS_TOKEN set requires Bearer token for explain:true
+    process.env.SIGNALPROOF_ACCESS_TOKEN = 'test-loopback-owner-secret';
+    const noAuth = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rows: demo(), explain: true}),
+    });
+    assert.equal(noAuth.status, 403);
+  } finally {
+    if (prevToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+    else process.env.SIGNALPROOF_ACCESS_TOKEN = prevToken;
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+
+  // 3. CLI --compare exits 1 when sample counts are incompatible (SP-04)
+  const dir = mkdtempSync(join(tmpdir(), 'sp-cli-'));
+  try {
+    const f1 = join(dir, 'short.csv');
+    const f2 = join(dir, 'long.csv');
+    const rows1 = demo().slice(0, 200);
+    const rows2 = demo().slice(0, 400);
+    writeFileSync(f1, 'time_s,value\n' + rows1.map(r => r.join(',')).join('\n'));
+    writeFileSync(f2, 'time_s,value\n' + rows2.map(r => r.join(',')).join('\n'));
+    const run = spawnSync(process.execPath, ['cli.mjs', '--file', f1, '--compare', f2], {cwd: process.cwd(), encoding: 'utf8'});
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Comparison error/i);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

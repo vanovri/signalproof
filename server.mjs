@@ -10,11 +10,15 @@ export function createSignalProofServer(){return createServer(async(req,res)=>{
   const send=(code,data)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
   try {
     if(req.url==='/api/analyze'&&req.method==='POST') {
+      const rawHost=String(req.headers.host||'').trim().toLowerCase();
+      const hostOnly=rawHost.startsWith('[')?rawHost.slice(0,rawHost.indexOf(']')+1):rawHost.split(':')[0];
+      const loopbackHost=['127.0.0.1','localhost','[::1]'].includes(hostOnly);
+      if(['127.0.0.1','::1','localhost'].includes(host)&&(!rawHost||!loopbackHost)){send(403,{error:'Invalid Host header for loopback server.'});return;}
       if(req.headers.origin && req.headers.origin!==`http://${req.headers.host}` && req.headers.origin!==`https://${req.headers.host}`){send(403,{error:'Cross-origin requests are disabled.'});return;}
       let size=0,chunks=[];
       for await(const chunk of req){size+=chunk.length;if(size>2_000_000){send(413,{error:'Request exceeds 2 MB.'});return;}chunks.push(chunk);}
       let body;try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{send(400,{error:'Invalid JSON.'});return;}
-      const local=host==='127.0.0.1'&&['127.0.0.1','::ffff:127.0.0.1','::1'].includes(req.socket.remoteAddress);
+      const local=host==='127.0.0.1'&&loopbackHost&&['127.0.0.1','::ffff:127.0.0.1','::1'].includes(req.socket.remoteAddress);
       const result=await handle(body,req.headers,fetch,local);send(result.code,result.body);return;
     }
     if(req.method!=='GET'){send(405,{error:'Use GET or POST /api/analyze.'});return;}

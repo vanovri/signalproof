@@ -6,12 +6,13 @@ export function resolveProvider() {
   return null;
 }
 export function validateExplanation(value, report) {
+  if(!value||typeof value!=='object'||Array.isArray(value)) throw Error('Invalid model summary.');
   const FORBIDDEN = ['__proto__', 'constructor', 'prototype'];
   for (const k of FORBIDDEN) if (Object.prototype.hasOwnProperty.call(value, k)) throw Error(`Prototype pollution key rejected: ${k}`);
   if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw Error('Prototype pollution key rejected: __proto__');
   if (Array.isArray(value.evidenceIds) && value.evidenceIds.some(id => FORBIDDEN.includes(id))) throw Error('Prototype pollution key rejected.');
   if (Array.isArray(value.findingIds) && value.findingIds.some(id => FORBIDDEN.includes(id))) throw Error('Prototype pollution key rejected.');
-  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.summary!=='string'||!value.summary.trim()||value.summary.length>1800) throw Error('Invalid model summary.');
+  if(typeof value.summary!=='string'||!value.summary.trim()||value.summary.length>1800) throw Error('Invalid model summary.');
   if(!Array.isArray(value.evidenceIds)||!value.evidenceIds.length||!value.evidenceIds.every(id=>report.evidence.some(e=>e.id===id))) throw Error('Unknown evidence reference.');
   if(new Set(value.evidenceIds).size !== value.evidenceIds.length) throw Error('Duplicate evidence reference.');
   if(!Array.isArray(value.findingIds)||!value.findingIds.length||!value.findingIds.every(id=>report.findings.some(f=>f.id===id))) throw Error('Unknown finding reference.');
@@ -35,13 +36,15 @@ export async function explain(report, language='en', requestFetch=fetch) {
 export async function handle(body, headers={}, requestFetch=fetch, local=false) {
   try {
     if(!body||typeof body!=='object'||Array.isArray(body)) throw Error('Send a JSON object.');
-    const report=analyze(body.rows,body.options);
     if(body.language!==undefined&&!['en','id'].includes(body.language)) throw Error('Language must be en or id.');
+    if(body.explain) {
+      // Public deployments (and loopback servers when SIGNALPROOF_ACCESS_TOKEN is set) require the owner token before DSP/API work.
+      const secret=process.env.SIGNALPROOF_ACCESS_TOKEN;
+      const auth=String(headers.authorization||'').replace(/^Bearer /,'');
+      if((!local||secret)&&(!secret||Buffer.byteLength(auth)!==Buffer.byteLength(secret)||!timingSafeEqual(Buffer.from(auth),Buffer.from(secret)))) return {code:403,body:{error:'Model access requires the owner access token. Local measurements remain available.'}};
+    }
+    const report=analyze(body.rows,body.options);
     if(!body.explain) return {code:200,body:{report,explanation:{status:'not-requested'}}};
-    // Public deployments require an access token before spending API credits.
-    const secret=process.env.SIGNALPROOF_ACCESS_TOKEN;
-    const auth=String(headers.authorization||'').replace(/^Bearer /,'');
-    if(!local&&(!secret||Buffer.byteLength(auth)!==Buffer.byteLength(secret)||!timingSafeEqual(Buffer.from(auth),Buffer.from(secret)))) return {code:403,body:{error:'Model access requires the owner access token. Local measurements remain available.'}};
     let explanation;
     try {explanation=await explain(report,body.language,requestFetch);} catch(e) {explanation={status:'unavailable',message:e instanceof SyntaxError?'Model returned invalid JSON.':String(e.message).slice(0,200)};}
     return {code:200,body:{report,explanation}};
