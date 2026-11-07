@@ -1,0 +1,42 @@
+// Zero-dependency ESLint v9/v10 flat configuration for SignalProof ES modules.
+export default [
+  {
+    files: ['engine.mjs', 'comparison.mjs', 'server.mjs', 'cli.mjs', 'app.mjs', 'api/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        AbortSignal: 'readonly',
+        Blob: 'readonly',
+        Buffer: 'readonly',
+        URL: 'readonly',
+        clearTimeout: 'readonly',
+        console: 'readonly',
+        document: 'readonly',
+        fetch: 'readonly',
+        globalThis: 'readonly',
+        location: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+        structuredClone: 'readonly',
+        window: 'readonly',
+      },
+    },
+    rules: {
+      'eqeqeq': ['error', 'always'],
+      'no-const-assign': 'error',
+      'no-dupe-args': 'error',
+      'no-dupe-keys': 'error',
+      'no-empty': 'error',
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-redeclare': 'error',
+      'no-shadow': 'error',
+      'no-undef': 'error',
+      'no-unreachable': 'error',
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      'no-var': 'error',
+      'prefer-const': 'error',
+    },
+  },
+];
