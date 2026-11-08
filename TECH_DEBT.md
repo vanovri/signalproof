@@ -9,6 +9,7 @@ Location: engine.mjs:125-147.
 parseCSV validates a bounded two-column format but line.split allocates an intermediate array for each row. Locating the only comma can remove that array allocation. Time complexity remains O(total CSV characters); string slices and final row arrays still allocate. Benchmark before assigning a throughput benefit.
 
 ```diff
+diff --git a/engine.mjs b/engine.mjs
 --- a/engine.mjs
 +++ b/engine.mjs
 @@ -134,12 +134,17 @@

@@ -100,7 +100,7 @@ sequenceDiagram
 Requires Node.js `>= 22.9` (zero `npm install` runtime dependencies required):
 
 ```powershell
-Set-Location C:\Users\ardhy\Projects\signalproof
+Set-Location .
 
 # Run the complete unit, DSP, security, CLI, and loopback HTTP test suite
 npm.cmd test
