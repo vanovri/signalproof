@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep } from 'node:path';
-import { handle, MAX_REQUEST_BYTES } from './api/analyze.mjs';
+import { createRequestBudget, handle, MAX_REQUEST_BYTES } from './api/analyze.mjs';
 
 /**
  * @typedef {import('node:http').IncomingMessage} IncomingMessage
@@ -238,6 +238,7 @@ export function createSignalProofServer(listenHost = DEFAULT_HOST, options = {})
   const fetchImpl = options.fetchImpl ?? fetch;
   const onError = options.onError;
   const normalizedListenHost = String(listenHost || DEFAULT_HOST).trim().toLowerCase();
+  const requestBudget = createRequestBudget();
 
   return createServer(async (req, res) => {
     try {
@@ -267,8 +268,9 @@ export function createSignalProofServer(listenHost = DEFAULT_HOST, options = {})
           loopbackHost &&
           LOOPBACK_SOCKET_ADDRESSES.has(remoteAddr);
 
-        const result = await handle(payload.body, req.headers, fetchImpl, local);
-        sendJson(res, result.code, result.body);
+        const result = await handle(payload.body, req.headers, fetchImpl, local, requestBudget);
+        const headers = result.code === 429 ? { 'Retry-After': String(result.retryAfter) } : undefined;
+        sendJson(res, result.code, result.body, headers);
         return;
       }
 

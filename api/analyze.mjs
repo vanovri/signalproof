@@ -49,7 +49,7 @@ import { timingSafeEqual } from 'node:crypto';
  * @typedef {object} HandleErrorBody
  * @property {string} error
  *
- * @typedef {{ code: 200, body: HandleSuccessBody } | { code: 400 | 403, body: HandleErrorBody }} HandleResult
+ * @typedef {{ code: 200, body: HandleSuccessBody } | { code: 400 | 403, body: HandleErrorBody } | { code: 429, retryAfter: number, body: HandleErrorBody }} HandleResult
  *
  * @typedef {object} ServerlessRequest
  * @property {string} [method]
@@ -67,6 +67,29 @@ export const MAX_REQUEST_BYTES = 2_000_000;
 const MAX_SUMMARY_CHARS = 1800;
 const MAX_UNCERTAINTY_CHARS = 1200;
 const MODEL_TIMEOUT_MS = 25_000;
+
+// Instance-wide budgets also work behind proxies without trusting a forwarded IP.
+// Owner-authorized explanations have a separate budget from public measurements.
+/** @param {() => number} [clock] */
+export function createRequestBudget(clock = () => performance.now()) {
+  /** @type {number[]} */
+  const measurements = [];
+  /** @type {number[]} */
+  const explanations = [];
+  /** @param {boolean} explain */
+  return function retryAfter(explain) {
+    const times = explain ? explanations : measurements;
+    const now = clock();
+    while (times.length && times[0] <= now - 60_000) times.shift();
+    if (times.length >= (explain ? 6 : 120)) {
+      return Math.ceil((60_000 - (now - times[0])) / 1000);
+    }
+    times.push(now);
+    return 0;
+  };
+}
+
+const serverlessBudget = createRequestBudget();
 
 /** @type {ReadonlySet<string>} */
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -331,9 +354,10 @@ function hasOwnerAccess(headers, local) {
  * @param {Record<string, string | string[] | undefined>} [headers={}]
  * @param {typeof fetch} [requestFetch=fetch]
  * @param {boolean} [local=false]
+ * @param {ReturnType<typeof createRequestBudget>} [budget]
  * @returns {Promise<HandleResult>}
  */
-export async function handle(body, headers = {}, requestFetch = fetch, local = false) {
+export async function handle(body, headers = {}, requestFetch = fetch, local = false, budget) {
   try {
     if (!isPlainObject(body)) {
       throw new Error('Send a JSON object.');
@@ -343,6 +367,9 @@ export async function handle(body, headers = {}, requestFetch = fetch, local = f
     }
     if (body.options !== undefined && !isPlainObject(body.options)) {
       throw new Error('Options must be a JSON object.');
+    }
+    if (body.explain !== undefined && typeof body.explain !== 'boolean') {
+      throw new Error('Explain must be a boolean.');
     }
 
     if (body.explain) {
@@ -354,6 +381,10 @@ export async function handle(body, headers = {}, requestFetch = fetch, local = f
       }
     }
 
+    if (!local && budget) {
+      const retryAfter = budget(body.explain === true);
+      if (retryAfter) return { code: 429, retryAfter, body: { error: 'Too many requests. Try again later.' } };
+    }
     const rows = /** @type {SignalRow[]} */ (body.rows);
     const options = /** @type {AnalyzeOptions | undefined} */ (body.options);
     const report = analyze(rows, options);
@@ -425,6 +456,7 @@ export default async function handler(req, res) {
     return res.status(413).json({ error: 'Request exceeds 2 MB.' });
   }
 
-  const result = await handle(body, req.headers ?? {});
+  const result = await handle(body, req.headers ?? {}, fetch, false, serverlessBudget);
+  if (result.code === 429) res.setHeader('Retry-After', String(result.retryAfter));
   return res.status(result.code).json(result.body);
 }

@@ -31,6 +31,8 @@ Static GitHub Pages provides browser analysis and recorded examples. Live custom
 
 Muse Spark Open model IDs: `meta-models/muse-spark-open-1026` on Baseten and `accounts/fireworks/models/muse-spark-open` on Fireworks. Fireworks takes precedence if both API keys are configured. Public server deployments require `SIGNALPROOF_ACCESS_TOKEN` before spending inference credits.
 
+Each public server instance accepts 120 measurement requests and 6 owner-authorized explanation requests per rolling minute. HTTP 429 includes a `Retry-After` header in seconds. Instances keep separate counters. Loopback-only requests remain unrestricted.
+
 ## Reproduce locally
 
 Requires Node.js 22.9+ for optional `.env` loading. There are no third-party runtime packages to install.

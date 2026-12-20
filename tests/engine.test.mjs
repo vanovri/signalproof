@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {analyze,demo,parseCSV,toCSV,spectrum,LIMIT} from '../engine.mjs';
-import {validateExplanation,handle,explain,resolveProvider} from '../api/analyze.mjs';
+import {createRequestBudget,validateExplanation,handle,explain,resolveProvider} from '../api/analyze.mjs';
 test('healthy reference: analytic RMS and no configured flags',()=>{
   const r=analyze(demo('healthy'));
   assert.deepEqual(r.findings.map(f=>f.id),['no-flags']);
@@ -60,6 +60,22 @@ test('public credit use requires token even with a forged localhost Host header'
 test('bad body and invalid language produce controlled validation errors',async()=>{
   assert.equal((await handle(null)).code,400);
   assert.equal((await handle({rows:demo(),language:'invalid'})).code,400);
+  assert.equal((await handle({rows:demo(),explain:'false'})).code,400);
+  assert.equal((await handle({rows:demo(),explain:false})).code,200);
+});
+test('public DSP and owner explanation budgets expire independently', async () => {
+  let now = 0;
+  const budget = createRequestBudget(() => now);
+  for (let i = 0; i < 120; i++) assert.equal(budget(false), 0);
+  const blocked = await handle({ rows: demo() }, {}, fetch, false, budget);
+  assert.equal(blocked.code, 429);
+  assert.equal(blocked.retryAfter, 60);
+  for (let i = 0; i < 6; i++) assert.equal(budget(true), 0);
+  now = 59_500;
+  assert.equal(budget(true), 1);
+  now = 60_000;
+  assert.equal(budget(true), 0);
+  assert.equal(budget(false), 0);
 });
 test('unconfigured model is explicitly reported without a network call',async()=>{
   const savedFw=process.env.FIREWORKS_API_KEY,savedBt=process.env.BASETEN_API_KEY;
