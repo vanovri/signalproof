@@ -119,12 +119,28 @@ test('HTTP server enforces independent budgets, 429 headers, and loopback exempt
   await once(loopback, 'listening');
   try {
     const loopbackUrl = `http://127.0.0.1:${loopback.address().port}`;
-    const response = await fetch(`${loopbackUrl}/api/analyze`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json', Origin: loopbackUrl},
-      body: JSON.stringify({rows: demo(), explain: true}),
-    });
-    assert.equal(response.status, 200);
+    for (let i = 0; i < 7; i++) {
+      const response = await fetch(`${loopbackUrl}/api/analyze`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: loopbackUrl},
+        body: JSON.stringify({rows: demo(), explain: true}),
+      });
+      assert.equal(response.status, 200);
+    }
+
+    process.env.SIGNALPROOF_ACCESS_TOKEN = 'test-loopback-budget-owner';
+    for (let i = 0; i < 7; i++) {
+      const response = await fetch(`${loopbackUrl}/api/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: loopbackUrl,
+          Authorization: 'Bearer test-loopback-budget-owner',
+        },
+        body: JSON.stringify({rows: demo(), explain: true}),
+      });
+      assert.equal(response.status, 200);
+    }
   } finally {
     if (loopbackToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
     else process.env.SIGNALPROOF_ACCESS_TOKEN = loopbackToken;
