@@ -58,13 +58,17 @@ sequenceDiagram
     U->>S: POST /api/analyze {rows, options, explain: true, language}
     S->>S: Enforce Origin == Host and stream size <= 2,000,000 bytes
     S->>A: handle(body, headers, fetch, isLoopbackSocket, requestBudget)
+    A->>A: Enforce timingSafeEqual(SIGNALPROOF_ACCESS_TOKEN) when non-local or token configured
+    alt Unauthorized
+      A-->>S: 403 error
+      S-->>U: no-store 403 response
+    end
     A->>A: Exempt loopback; otherwise enforce 120/min measurements and 6/min owner explanations
     alt Budget exceeded
       A-->>S: 429 + Retry-After
       S-->>U: no-store 429 response
     end
     A->>E: Recompute analyze(body.rows, body.options) on server
-    A->>A: Enforce timingSafeEqual(SIGNALPROOF_ACCESS_TOKEN) when non-local
     A->>M: POST /v1/chat/completions {findings, evidence, limits} (25s timeout)
     M-->>A: JSON {summary, evidenceIds, findingIds, uncertainty}
     A->>A: validateExplanation() -> reject unknown/duplicate IDs or prototype keys
@@ -91,7 +95,7 @@ sequenceDiagram
 
 ## 5. State Management, Concurrency, Security & Failure Isolation
 
-- **Per-Instance Request Budgets, Client-Owned Session State:** `server.mjs` keeps a rolling-minute counter for its HTTP server instance, while `api/analyze.mjs` keeps a separate serverless counter. They do not share state across processes or instances. Public measurements allow 120 requests/minute and owner-authorized explanations allow 6 requests/minute; loopback HTTP servers bypass budgets when no owner token is configured. In the browser (`app.mjs`), active capture `rows`, `report`, `reference`, and `explanation` live in module scope, guarded by a monotonically incrementing `revision` counter (`clearAI()`) so stale in-flight async `fetch()` completions are discarded if the user switches captures or edits ADC rails.
+- **Per-Instance Request Budgets, Client-Owned Session State:** `server.mjs` keeps a rolling-minute counter for its HTTP server instance, while `api/analyze.mjs` keeps a separate serverless counter. They do not share state across processes or instances. Public measurements allow 120 requests/minute and owner-authorized explanations allow 6 requests/minute; loopback HTTP servers bypass budgets regardless of whether `SIGNALPROOF_ACCESS_TOKEN` is configured. In the browser (`app.mjs`), active capture `rows`, `report`, `reference`, and `explanation` live in module scope, guarded by a monotonically incrementing `revision` counter (`clearAI()`) so stale in-flight async `fetch()` completions are discarded if the user switches captures or edits ADC rails.
 - **Measurement Invariance Under AI Failure:** In `api/analyze.mjs` (`handle()`), any provider HTTP failure, 25 s timeout, truncated completion (`finish_reason !== 'stop'`), malformed JSON, or hallucinated `evidenceIds`/`findingIds` (e.g., claiming `hum` when `E4` was withheld due to timing gaps or jitter $>2\%$) is caught and downgraded to `explanation: {status: 'unavailable', message: ...}` while returning HTTP `200` with the intact deterministic `report`.
 - **Defense-in-Depth Security Controls:**
   - **Socket-Verified Token Gate:** Non-loopback deployments require `Authorization: Bearer <SIGNALPROOF_ACCESS_TOKEN>` verified via constant-time `crypto.timingSafeEqual`; forging `Host: localhost` cannot bypass `req.socket.remoteAddress`.
@@ -111,7 +115,7 @@ Set-Location .
 npm.cmd test
 
 # Run coverage instrumentation
-node --test --experimental-test-coverage tests/*.test.mjs
+node --import ./tests/no-external-requests.mjs --test --experimental-test-coverage tests/*.test.mjs
 
 # Run deterministic 15-scenario synthetic DSP matrix (writes docs/evaluation.json)
 npm run evaluate
@@ -125,7 +129,7 @@ foreach ($f in @('engine.mjs','comparison.mjs','server.mjs','cli.mjs','app.mjs',
 
 # Run ESLint and TypeScript checks when their tools are available locally
 npx --no-install eslint engine.mjs comparison.mjs server.mjs cli.mjs app.mjs api/analyze.mjs
-npx --no-install tsc --noEmit
+npx --no-install -p typescript tsc --noEmit
 ```
 
 ## Source crosscheck, 2026-11-08
