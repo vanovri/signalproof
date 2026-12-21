@@ -57,10 +57,77 @@ test('public credit use requires token even with a forged localhost Host header'
   assert.equal(r.code,403);
   assert.equal((await handle({rows:demo()})).code,200);
 });
+test('owner authorization precedes explanation budget and local mode bypasses budgets', async () => {
+  const prevToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
+  const prevFw = process.env.FIREWORKS_API_KEY;
+  process.env.SIGNALPROOF_ACCESS_TOKEN = 'test-owner-token';
+  process.env.FIREWORKS_API_KEY = 'test-not-a-real-key';
+  let fetchCalls = 0;
+  const requestFetch = async () => {
+    fetchCalls++;
+    return { ok: false, status: 503 };
+  };
+  try {
+    let calls = 0;
+    const budget = () => {
+      calls++;
+      return calls > 6 ? 60 : 0;
+    };
+    const unauthorized = await handle(
+      {rows: demo(), explain: true},
+      {},
+      requestFetch,
+      false,
+      budget,
+    );
+    assert.equal(unauthorized.code, 403);
+    assert.equal(calls, 0);
+    assert.equal(fetchCalls, 0);
+
+    const authorizedHeaders = {authorization: 'Bearer test-owner-token'};
+    for (let i = 0; i < 6; i++) {
+      const result = await handle(
+        {rows: demo(), explain: true},
+        authorizedHeaders,
+        requestFetch,
+        false,
+        budget,
+      );
+      assert.equal(result.code, 200);
+    }
+    const blocked = await handle(
+      {rows: demo(), explain: true},
+      authorizedHeaders,
+      requestFetch,
+      false,
+      budget,
+    );
+    assert.equal(blocked.code, 429);
+    assert.equal(blocked.retryAfter, 60);
+    assert.equal(fetchCalls, 6);
+
+    calls = 100;
+    const local = await handle(
+      {rows: demo(), explain: true},
+      authorizedHeaders,
+      requestFetch,
+      true,
+      budget,
+    );
+    assert.equal(local.code, 200);
+  } finally {
+    if (prevToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+    else process.env.SIGNALPROOF_ACCESS_TOKEN = prevToken;
+    if (prevFw === undefined) delete process.env.FIREWORKS_API_KEY;
+    else process.env.FIREWORKS_API_KEY = prevFw;
+  }
+});
 test('bad body and invalid language produce controlled validation errors',async()=>{
   assert.equal((await handle(null)).code,400);
   assert.equal((await handle({rows:demo(),language:'invalid'})).code,400);
-  assert.equal((await handle({rows:demo(),explain:'false'})).code,400);
+  for (const explain of [1, 'true', null, {}]) {
+    assert.equal((await handle({rows:demo(),explain})).code,400);
+  }
   assert.equal((await handle({rows:demo(),explain:false})).code,200);
 });
 test('public DSP and owner explanation budgets expire independently', async () => {

@@ -32,6 +32,107 @@ import {join} from 'node:path';
 import {analyze} from '../engine.mjs';
 import {validateExplanation} from '../api/analyze.mjs';
 
+test('HTTP server enforces independent budgets, 429 headers, and loopback exemptions', async () => {
+  const prevToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
+  delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+  const publicServer = createSignalProofServer('0.0.0.0');
+  publicServer.listen(0, '127.0.0.1');
+  await once(publicServer, 'listening');
+  const url = `http://127.0.0.1:${publicServer.address().port}`;
+
+  try {
+    for (let i = 0; i < 120; i++) {
+      const response = await fetch(`${url}/api/analyze`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: url},
+        body: JSON.stringify({rows: demo()}),
+      });
+      assert.equal(response.status, 200);
+    }
+    const blockedMeasurement = await fetch(`${url}/api/analyze`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Origin: url},
+      body: JSON.stringify({rows: demo()}),
+    });
+    assert.equal(blockedMeasurement.status, 429);
+    assert.ok(Number(blockedMeasurement.headers.get('retry-after')) > 0);
+    assert.equal(blockedMeasurement.headers.get('cache-control'), 'no-store');
+
+    const badExplain = await fetch(`${url}/api/analyze`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Origin: url},
+      body: JSON.stringify({rows: demo(), explain: 1}),
+    });
+    assert.equal(badExplain.status, 400);
+
+    process.env.SIGNALPROOF_ACCESS_TOKEN = 'test-http-owner';
+    for (let i = 0; i < 6; i++) {
+      const response = await fetch(`${url}/api/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: url,
+          Authorization: 'Bearer test-http-owner',
+        },
+        body: JSON.stringify({rows: demo(), explain: true}),
+      });
+      assert.equal(response.status, 200);
+    }
+    const blockedExplanation = await fetch(`${url}/api/analyze`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: url,
+        Authorization: 'Bearer test-http-owner',
+      },
+      body: JSON.stringify({rows: demo(), explain: true}),
+    });
+    assert.equal(blockedExplanation.status, 429);
+    assert.ok(Number(blockedExplanation.headers.get('retry-after')) > 0);
+
+    const second = createSignalProofServer('0.0.0.0');
+    second.listen(0, '127.0.0.1');
+    await once(second, 'listening');
+    const secondUrl = `http://127.0.0.1:${second.address().port}`;
+    try {
+      const response = await fetch(`${secondUrl}/api/analyze`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: secondUrl},
+        body: JSON.stringify({rows: demo()}),
+      });
+      assert.equal(response.status, 200);
+    } finally {
+      second.closeAllConnections();
+      await new Promise(resolve => second.close(resolve));
+    }
+  } finally {
+    if (prevToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+    else process.env.SIGNALPROOF_ACCESS_TOKEN = prevToken;
+    publicServer.closeAllConnections();
+    await new Promise(resolve => publicServer.close(resolve));
+  }
+
+  const loopbackToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
+  delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+  const loopback = createSignalProofServer('127.0.0.1');
+  loopback.listen(0, '127.0.0.1');
+  await once(loopback, 'listening');
+  try {
+    const loopbackUrl = `http://127.0.0.1:${loopback.address().port}`;
+    const response = await fetch(`${loopbackUrl}/api/analyze`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Origin: loopbackUrl},
+      body: JSON.stringify({rows: demo(), explain: true}),
+    });
+    assert.equal(response.status, 200);
+  } finally {
+    if (loopbackToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+    else process.env.SIGNALPROOF_ACCESS_TOKEN = loopbackToken;
+    loopback.closeAllConnections();
+    await new Promise(resolve => loopback.close(resolve));
+  }
+});
+
 test('loopback server blocks DNS rebinding Host header, enforces configured token, and hardens null/CLI edge cases', async () => {
   const rep = analyze(demo());
   assert.throws(() => validateExplanation(null, rep), /Invalid model summary/);
