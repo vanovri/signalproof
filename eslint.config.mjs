@@ -17,6 +17,7 @@ export default [
         globalThis: 'readonly',
         location: 'readonly',
         process: 'readonly',
+        performance: 'readonly',
         setTimeout: 'readonly',
         structuredClone: 'readonly',
         window: 'readonly',

@@ -76,12 +76,12 @@ export function createRequestBudget(clock = () => performance.now()) {
   const measurements = [];
   /** @type {number[]} */
   const explanations = [];
-  /** @param {boolean} explain */
-  return function retryAfter(explain) {
-    const times = explain ? explanations : measurements;
+  /** @param {boolean} isExplanation */
+  return function retryAfter(isExplanation) {
+    const times = isExplanation ? explanations : measurements;
     const now = clock();
     while (times.length && times[0] <= now - 60_000) times.shift();
-    if (times.length >= (explain ? 6 : 120)) {
+    if (times.length >= (isExplanation ? 6 : 120)) {
       return Math.ceil((60_000 - (now - times[0])) / 1000);
     }
     times.push(now);
