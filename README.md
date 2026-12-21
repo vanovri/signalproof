@@ -71,7 +71,7 @@ The spectrum requires no gaps, at most 2% RMS jitter, at least one second of cap
 
 ## Evidence, not an accuracy score
 
-- 54 unit, DSP, archive-integrity, HTTP, comparison, and CLI tests pass. See `npm test`.
+- 83 unit, DSP, archive-integrity, HTTP, comparison, CLI, and rate-limit tests pass. See `npm test`.
 - 15/15 deterministic synthetic scenarios pass across five classes and three sample rates. See [evaluation JSON](docs/evaluation.json).
 - The normalized archive contains 520 successful synthetic inference records: 410 Baseten and 110 Fireworks. Corrected recorded token total: 1,313,133. See [reproducible audit](docs/benchmark_audit.json).
 - Recorded mean successful-call duration: Baseten 6.901 seconds, Fireworks 14.816 seconds. Different case mixes and sample counts prevent interpreting these aggregate means as a controlled speed comparison. Retry backoff and failed-attempt tokens are not fully recorded.

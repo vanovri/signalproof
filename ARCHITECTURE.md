@@ -57,7 +57,12 @@ sequenceDiagram
   opt Live Explanation Requested
     U->>S: POST /api/analyze {rows, options, explain: true, language}
     S->>S: Enforce Origin == Host and stream size <= 2,000,000 bytes
-    S->>A: handle(body, headers, fetch, isLoopbackSocket)
+    S->>A: handle(body, headers, fetch, isLoopbackSocket, requestBudget)
+    A->>A: Exempt loopback; otherwise enforce 120/min measurements and 6/min owner explanations
+    alt Budget exceeded
+      A-->>S: 429 + Retry-After
+      S-->>U: no-store 429 response
+    end
     A->>E: Recompute analyze(body.rows, body.options) on server
     A->>A: Enforce timingSafeEqual(SIGNALPROOF_ACCESS_TOKEN) when non-local
     A->>M: POST /v1/chat/completions {findings, evidence, limits} (25s timeout)
@@ -75,7 +80,7 @@ sequenceDiagram
 | :--- | :--- |
 | `engine.mjs` | Zero-dependency DSP core shared between browser and Node.js: BOM-tolerant strict `parseCSV()` (64–32,768 rows, $\le 2\text{ MB}$), synthetic waveform generator `demo()`, radix-2 Cooley–Tukey `spectrum()` with Hann windowing and DC subtraction, and `analyze()` producing `E1`–`E6` evidence items plus heuristic findings. |
 | `comparison.mjs` | `compareReports(reference, current)` enforcing identical ADC rails, matching sample rate ($\le 10^{-6}$ relative tolerance), and equal sample count while preserving `null` (`Unavailable`) deltas whenever either capture withholds `E4`. |
-| `api/analyze.mjs` | Server/serverless inference boundary: `resolveProvider()` (Fireworks precedence over Baseten), `validateExplanation()` (prototype-pollution guard, summary/uncertainty length caps, non-empty deduplicated subset checks against `report.evidence` and `report.findings`), `explain()` (25 s `AbortSignal.timeout`, `finish_reason === 'stop'` check, Markdown fence stripper), `handle()`, and default serverless `handler()`. |
+| `api/analyze.mjs` | Server/serverless inference boundary: `resolveProvider()` (Fireworks precedence over Baseten), `validateExplanation()` (prototype-pollution guard, summary/uncertainty length caps, non-empty deduplicated subset checks against `report.evidence` and `report.findings`), `explain()` (25 s `AbortSignal.timeout`, `finish_reason === 'stop'` check, Markdown fence stripper), `handle()`, per-instance rolling-minute `createRequestBudget()` counters, and default serverless `handler()`. |
 | `server.mjs` | Zero-dependency `node:http` server (`127.0.0.1:8789` default) enforcing same-origin `POST /api/analyze`, streaming 2 MB request cap, socket-level loopback detection (`req.socket.remoteAddress`, immune to `Host` header spoofing), explicit static-file `Set` allowlist, `X-Content-Type-Options: nosniff`, and strict `Content-Security-Policy`. |
 | `app.mjs` / `index.html` / `style.css` | Static browser workbench rendering dual HTML5 2D canvases (0.7 s voltage trace with gap breaks + 0–120 Hz power spectrum), expandable `<details>` evidence ledger, pinned reference comparison table, `recorded` vs `live` explanation selector with monotonic `revision` race cancellation, and token-free JSON report export. |
 | `cli.mjs` | Terminal inspector (`--demo`, `--file`, `--compare`, `--compare-demo`, `--explain`, `--lang`, `--json`) rendering ASCII tables, Unicode sparklines, 10 Hz band bars, and deterministic `WITHHELD` comparison fallbacks. |
@@ -86,8 +91,8 @@ sequenceDiagram
 
 ## 5. State Management, Concurrency, Security & Failure Isolation
 
-- **Stateless Server, Client-Owned Session State:** `server.mjs` and `api/analyze.mjs` keep zero in-memory session state or database writes. In the browser (`app.mjs`), active capture `rows`, `report`, `reference`, and `explanation` live in module scope, guarded by a monotonically incrementing `revision` counter (`clearAI()`) so stale in-flight async `fetch()` completions are discarded if the user switches captures or edits ADC rails.
-- **Measurement Invariance Under AI Failure:** In `api/analyze.mjs` (`handle`, line 46), any provider HTTP failure, 25 s timeout, truncated completion (`finish_reason !== 'stop'`), malformed JSON, or hallucinated `evidenceIds`/`findingIds` (e.g., claiming `hum` when `E4` was withheld due to timing gaps or jitter $>2\%$) is caught and downgraded to `explanation: {status: 'unavailable', message: ...}` while returning HTTP `200` with the intact deterministic `report`.
+- **Per-Instance Request Budgets, Client-Owned Session State:** `server.mjs` keeps a rolling-minute counter for its HTTP server instance, while `api/analyze.mjs` keeps a separate serverless counter. They do not share state across processes or instances. Public measurements allow 120 requests/minute and owner-authorized explanations allow 6 requests/minute; loopback HTTP servers bypass budgets when no owner token is configured. In the browser (`app.mjs`), active capture `rows`, `report`, `reference`, and `explanation` live in module scope, guarded by a monotonically incrementing `revision` counter (`clearAI()`) so stale in-flight async `fetch()` completions are discarded if the user switches captures or edits ADC rails.
+- **Measurement Invariance Under AI Failure:** In `api/analyze.mjs` (`handle()`), any provider HTTP failure, 25 s timeout, truncated completion (`finish_reason !== 'stop'`), malformed JSON, or hallucinated `evidenceIds`/`findingIds` (e.g., claiming `hum` when `E4` was withheld due to timing gaps or jitter $>2\%$) is caught and downgraded to `explanation: {status: 'unavailable', message: ...}` while returning HTTP `200` with the intact deterministic `report`.
 - **Defense-in-Depth Security Controls:**
   - **Socket-Verified Token Gate:** Non-loopback deployments require `Authorization: Bearer <SIGNALPROOF_ACCESS_TOKEN>` verified via constant-time `crypto.timingSafeEqual`; forging `Host: localhost` cannot bypass `req.socket.remoteAddress`.
   - **Static Allowlist & Strict CSP:** `server.mjs` serves *only* the 6 allowlisted client files (`index.html`, `style.css`, `app.mjs`, `engine.mjs`, `comparison.mjs`, `docs/verified_live_responses.json`), returning `404` for `.env`, `api/analyze.mjs`, and `tests/*`.
@@ -105,11 +110,22 @@ Set-Location .
 # Run the complete unit, DSP, security, CLI, and loopback HTTP test suite
 npm.cmd test
 
+# Run coverage instrumentation
+node --test --experimental-test-coverage tests/*.test.mjs
+
 # Run deterministic 15-scenario synthetic DSP matrix (writes docs/evaluation.json)
-node tests/evaluate.mjs
+npm run evaluate
 
 # Run offline provider telemetry archive audit (writes docs/benchmark_audit.json)
-node tests/analyze_benchmarks.mjs
+npm run audit:benchmarks
+
+# Run Python lint and JavaScript syntax checks
+ruff check modal_app.py
+foreach ($f in @('engine.mjs','comparison.mjs','server.mjs','cli.mjs','app.mjs','api/analyze.mjs')) { node --check $f }
+
+# Run ESLint and TypeScript checks when their tools are available locally
+npx --no-install eslint engine.mjs comparison.mjs server.mjs cli.mjs app.mjs api/analyze.mjs
+npx --no-install tsc --noEmit
 ```
 
 ## Source crosscheck, 2026-11-08
