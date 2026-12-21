@@ -144,6 +144,18 @@ test('public DSP and owner explanation budgets expire independently', async () =
   assert.equal(budget(true), 0);
   assert.equal(budget(false), 0);
 });
+test('request budget expires sub-millisecond timestamps consistently without returning zero when full', () => {
+  let now = 0.1;
+  const budget = createRequestBudget(() => now);
+  for (let i = 0; i < 6; i++) assert.equal(budget(true), 0);
+  // Still inside the 60s window by a sub-millisecond fraction: must reject with >= 1s Retry-After
+  now = 60_000.09999999999;
+  assert.equal(budget(true), 1);
+  // Exactly 60,000 ms later: old entries must expire and the 6 new slots must be recorded so the 7th is blocked
+  now = 60_000.1;
+  for (let i = 0; i < 6; i++) assert.equal(budget(true), 0);
+  assert.equal(budget(true), 60);
+});
 test('unconfigured model is explicitly reported without a network call',async()=>{
   const savedFw=process.env.FIREWORKS_API_KEY,savedBt=process.env.BASETEN_API_KEY;
   delete process.env.FIREWORKS_API_KEY;delete process.env.BASETEN_API_KEY;

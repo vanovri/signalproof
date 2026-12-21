@@ -80,7 +80,7 @@ export function createRequestBudget(clock = () => performance.now()) {
   return function retryAfter(isExplanation) {
     const times = isExplanation ? explanations : measurements;
     const now = clock();
-    while (times.length && times[0] <= now - 60_000) times.shift();
+    while (times.length && now - times[0] >= 60_000) times.shift();
     if (times.length >= (isExplanation ? 6 : 120)) {
       return Math.ceil((60_000 - (now - times[0])) / 1000);
     }
