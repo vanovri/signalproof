@@ -34,8 +34,13 @@ import {validateExplanation} from '../api/analyze.mjs';
 
 test('HTTP server enforces independent budgets, 429 headers, and loopback exemptions', async () => {
   const prevToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
+  const prevFw = process.env.FIREWORKS_API_KEY;
+  const prevBt = process.env.BASETEN_API_KEY;
+  const noNetwork = () => { throw new Error('Unexpected provider network call'); };
   delete process.env.SIGNALPROOF_ACCESS_TOKEN;
-  const publicServer = createSignalProofServer('0.0.0.0');
+  delete process.env.FIREWORKS_API_KEY;
+  delete process.env.BASETEN_API_KEY;
+  const publicServer = createSignalProofServer('0.0.0.0', {fetchImpl: noNetwork});
   publicServer.listen(0, '127.0.0.1');
   await once(publicServer, 'listening');
   const url = `http://127.0.0.1:${publicServer.address().port}`;
@@ -77,6 +82,7 @@ test('HTTP server enforces independent budgets, 429 headers, and loopback exempt
         body: JSON.stringify({rows: demo(), explain: true}),
       });
       assert.equal(response.status, 200);
+      assert.equal((await response.json()).explanation.status, 'unconfigured');
     }
     const blockedExplanation = await fetch(`${url}/api/analyze`, {
       method: 'POST',
@@ -90,7 +96,7 @@ test('HTTP server enforces independent budgets, 429 headers, and loopback exempt
     assert.equal(blockedExplanation.status, 429);
     assert.ok(Number(blockedExplanation.headers.get('retry-after')) > 0);
 
-    const second = createSignalProofServer('0.0.0.0');
+    const second = createSignalProofServer('0.0.0.0', {fetchImpl: noNetwork});
     second.listen(0, '127.0.0.1');
     await once(second, 'listening');
     const secondUrl = `http://127.0.0.1:${second.address().port}`;
@@ -105,47 +111,50 @@ test('HTTP server enforces independent budgets, 429 headers, and loopback exempt
       second.closeAllConnections();
       await new Promise(resolve => second.close(resolve));
     }
+
+    delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+    const loopback = createSignalProofServer('127.0.0.1', {fetchImpl: noNetwork});
+    loopback.listen(0, '127.0.0.1');
+    await once(loopback, 'listening');
+    try {
+      const loopbackUrl = `http://127.0.0.1:${loopback.address().port}`;
+      for (let i = 0; i < 7; i++) {
+        const response = await fetch(`${loopbackUrl}/api/analyze`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', Origin: loopbackUrl},
+          body: JSON.stringify({rows: demo(), explain: true}),
+        });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).explanation.status, 'unconfigured');
+      }
+
+      process.env.SIGNALPROOF_ACCESS_TOKEN = 'test-loopback-budget-owner';
+      for (let i = 0; i < 7; i++) {
+        const response = await fetch(`${loopbackUrl}/api/analyze`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: loopbackUrl,
+            Authorization: 'Bearer test-loopback-budget-owner',
+          },
+          body: JSON.stringify({rows: demo(), explain: true}),
+        });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).explanation.status, 'unconfigured');
+      }
+    } finally {
+      loopback.closeAllConnections();
+      await new Promise(resolve => loopback.close(resolve));
+    }
   } finally {
     if (prevToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
     else process.env.SIGNALPROOF_ACCESS_TOKEN = prevToken;
+    if (prevFw === undefined) delete process.env.FIREWORKS_API_KEY;
+    else process.env.FIREWORKS_API_KEY = prevFw;
+    if (prevBt === undefined) delete process.env.BASETEN_API_KEY;
+    else process.env.BASETEN_API_KEY = prevBt;
     publicServer.closeAllConnections();
     await new Promise(resolve => publicServer.close(resolve));
-  }
-
-  const loopbackToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
-  delete process.env.SIGNALPROOF_ACCESS_TOKEN;
-  const loopback = createSignalProofServer('127.0.0.1');
-  loopback.listen(0, '127.0.0.1');
-  await once(loopback, 'listening');
-  try {
-    const loopbackUrl = `http://127.0.0.1:${loopback.address().port}`;
-    for (let i = 0; i < 7; i++) {
-      const response = await fetch(`${loopbackUrl}/api/analyze`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', Origin: loopbackUrl},
-        body: JSON.stringify({rows: demo(), explain: true}),
-      });
-      assert.equal(response.status, 200);
-    }
-
-    process.env.SIGNALPROOF_ACCESS_TOKEN = 'test-loopback-budget-owner';
-    for (let i = 0; i < 7; i++) {
-      const response = await fetch(`${loopbackUrl}/api/analyze`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Origin: loopbackUrl,
-          Authorization: 'Bearer test-loopback-budget-owner',
-        },
-        body: JSON.stringify({rows: demo(), explain: true}),
-      });
-      assert.equal(response.status, 200);
-    }
-  } finally {
-    if (loopbackToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
-    else process.env.SIGNALPROOF_ACCESS_TOKEN = loopbackToken;
-    loopback.closeAllConnections();
-    await new Promise(resolve => loopback.close(resolve));
   }
 });
 

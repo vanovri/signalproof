@@ -16,7 +16,11 @@ function mockResponse() {
 
 test('serverless handler enforces independent 120/min measurement and 6/min owner budgets', async () => {
   const prevToken = process.env.SIGNALPROOF_ACCESS_TOKEN;
+  const prevFw = process.env.FIREWORKS_API_KEY;
+  const prevBt = process.env.BASETEN_API_KEY;
   delete process.env.SIGNALPROOF_ACCESS_TOKEN;
+  delete process.env.FIREWORKS_API_KEY;
+  delete process.env.BASETEN_API_KEY;
   try {
     for (let i = 0; i < 120; i++) {
       const response = mockResponse();
@@ -34,6 +38,7 @@ test('serverless handler enforces independent 120/min measurement and 6/min owne
       const response = mockResponse();
       await handler({method: 'POST', headers: ownerHeaders, body: {rows: demo(), explain: true}}, response);
       assert.equal(response.code, 200);
+      assert.equal(response.payload.explanation.status, 'unconfigured');
     }
     const blockedExplanation = mockResponse();
     await handler({method: 'POST', headers: ownerHeaders, body: {rows: demo(), explain: true}}, blockedExplanation);
@@ -42,5 +47,9 @@ test('serverless handler enforces independent 120/min measurement and 6/min owne
   } finally {
     if (prevToken === undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN;
     else process.env.SIGNALPROOF_ACCESS_TOKEN = prevToken;
+    if (prevFw === undefined) delete process.env.FIREWORKS_API_KEY;
+    else process.env.FIREWORKS_API_KEY = prevFw;
+    if (prevBt === undefined) delete process.env.BASETEN_API_KEY;
+    else process.env.BASETEN_API_KEY = prevBt;
   }
 });
