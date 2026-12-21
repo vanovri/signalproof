@@ -45,7 +45,7 @@ test('Host header spoofing - forged Host does not bypass token gate', async () =
       assert.match(r.body.error,/access token/i);
     }
     assert.equal((await handle({rows:demo()},{host:'evil.com'})).code,200);
-    assert.equal((await handle({rows:demo(),explain:true},{authorization:'Bearer correct-token-12345'})).code,200);
+    assert.equal((await handle({rows:demo(),explain:true},{authorization:'Bearer correct-token-12345'},async()=>({ok:false,status:500}))).code,200);
     assert.equal((await handle({rows:demo(),explain:true},{authorization:'Bearer wrong-token'})).code,403);
   } finally { if(saved===undefined) delete process.env.SIGNALPROOF_ACCESS_TOKEN; else process.env.SIGNALPROOF_ACCESS_TOKEN=saved; }
 });

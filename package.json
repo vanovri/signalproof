@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --import ./tests/no-external-requests.mjs --test tests/*.test.mjs",
     "evaluate": "node tests/evaluate.mjs",
     "audit:benchmarks": "node tests/analyze_benchmarks.mjs"
   },
