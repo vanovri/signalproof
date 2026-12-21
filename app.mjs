@@ -543,10 +543,20 @@ export function initWorkbench(env = {}) {
       });
 
       if (!response.ok) {
-        const message =
-          response.status === 403
-            ? 'Enter the owner access token for this hosted server.'
-            : 'Live AI needs the SignalProof server. Run npm start and open localhost:8789, or select recorded mode for built-in examples.';
+        let message;
+        if (response.status === 403) {
+          message = 'Enter the owner access token for this hosted server.';
+        } else if (response.status === 429) {
+          const rawRetry = response.headers?.get?.('Retry-After')?.trim() ?? '';
+          const seconds = /^\d+$/.test(rawRetry) ? Number(rawRetry) : NaN;
+          message =
+            Number.isSafeInteger(seconds) && seconds > 0
+              ? `Too many requests. Try again in ${seconds} second${seconds === 1 ? '' : 's'}. Measurements remain available.`
+              : 'Too many requests. Try again later. Measurements remain available.';
+        } else {
+          message =
+            'Live AI needs the SignalProof server. Run npm start and open localhost:8789, or select recorded mode for built-in examples.';
+        }
         throw new Error(message);
       }
 

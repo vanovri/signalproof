@@ -233,6 +233,117 @@ test('unit: app.mjs initWorkbench executes end-to-end against deterministic mock
   assert.match(elements.get('comparison-status').textContent, /Pin a capture/);
 });
 
+test('unit: app.mjs live explain shows Retry-After rate-limit message on HTTP 429', async () => {
+  const elements = new Map();
+  function makeNode(tag, id = '') {
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      id,
+      value: id === 'railMin' ? '0' : id === 'railMax' ? '3.3' : id === 'language' ? 'en' : '',
+      textContent: '',
+      className: '',
+      hidden: false,
+      disabled: false,
+      open: false,
+      dataset: {},
+      children: [],
+      firstChild: { textContent: tag },
+      attributes: new Map(),
+      addEventListener(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, []);
+        listeners.get(evt).push(fn);
+      },
+      async trigger(evt) {
+        for (const fn of listeners.get(evt) || []) await fn();
+      },
+      append(...kids) { this.children.push(...kids); },
+      replaceChildren(...kids) { this.children = [...kids]; },
+      setAttribute(k, v) { this.attributes.set(k, v); },
+      click() {},
+      getBoundingClientRect: () => ({ width: 500, height: 180 }),
+      getContext: () => ({
+        scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText() {},
+      }),
+    };
+    if (id) elements.set(id, node);
+    return node;
+  }
+
+  for (const id of [
+    'message', 'ai-result', 'ai-status', 'trace', 'spectrum',
+    'comparison-result', 'comparison-status', 'railMin', 'railMax',
+    'source-label', 'capture-meta', 'metrics', 'fft-note',
+    'finding-count', 'findings', 'evidence', 'file', 'analyze',
+    'downloadCSV', 'pin-reference', 'clear-reference', 'export',
+    'mode', 'access-label', 'explain', 'language', 'access',
+  ]) {
+    makeNode('div', id);
+  }
+
+  const mockDoc = {
+    getElementById: (id) => elements.get(id) || makeNode('div', id),
+    createElement: (tag) => makeNode(tag),
+    querySelectorAll: () => [],
+  };
+  const mockWin = {
+    devicePixelRatio: 1,
+    location: { hostname: '127.0.0.1' },
+    addEventListener() {},
+  };
+
+  let nextResponse;
+  const mockFetch = async () => nextResponse;
+
+  initWorkbench({ document: mockDoc, window: mockWin, fetchImpl: mockFetch });
+  assert.equal(elements.get('mode').value, 'live');
+
+  // 429 with plural Retry-After seconds
+  nextResponse = { ok: false, status: 429, headers: new Headers({ 'Retry-After': '42' }) };
+  await elements.get('explain').trigger('click');
+  assert.equal(
+    elements.get('ai-status').textContent,
+    'Too many requests. Try again in 42 seconds. Measurements remain available.',
+  );
+  assert.doesNotMatch(elements.get('ai-status').textContent, /Live AI needs the SignalProof server/);
+  assert.equal(elements.get('explain').disabled, false);
+
+  // 429 with singular Retry-After=1
+  nextResponse = { ok: false, status: 429, headers: new Headers({ 'Retry-After': '1' }) };
+  await elements.get('explain').trigger('click');
+  assert.equal(
+    elements.get('ai-status').textContent,
+    'Too many requests. Try again in 1 second. Measurements remain available.',
+  );
+
+  // 429 with missing, zero, or non-numeric Retry-After falls back cleanly
+  for (const resp of [
+    { ok: false, status: 429, headers: new Headers() },
+    { ok: false, status: 429, headers: new Headers({ 'Retry-After': '0' }) },
+    { ok: false, status: 429, headers: new Headers({ 'Retry-After': 'Wed, 21 Oct 2015 07:28:00 GMT' }) },
+    { ok: false, status: 429 },
+  ]) {
+    nextResponse = resp;
+    await elements.get('explain').trigger('click');
+    assert.equal(
+      elements.get('ai-status').textContent,
+      'Too many requests. Try again later. Measurements remain available.',
+    );
+  }
+
+  // 403 and 500 retain their existing messages
+  nextResponse = { ok: false, status: 403, headers: new Headers() };
+  await elements.get('explain').trigger('click');
+  assert.equal(
+    elements.get('ai-status').textContent,
+    'Enter the owner access token for this hosted server.',
+  );
+
+  nextResponse = { ok: false, status: 500, headers: new Headers() };
+  await elements.get('explain').trigger('click');
+  assert.match(elements.get('ai-status').textContent, /Live AI needs the SignalProof server/);
+});
+
 test('unit: server.mjs pure security helpers (isLoopbackHostHeader, isCrossOriginRequest, resolveStaticFile)', () => {
   for (const good of ['localhost', 'localhost:8789', '127.0.0.1', '127.0.0.1:80', '[::1]', '[::1]:65535', '  LOCALHOST:3000 ']) {
     assert.equal(isLoopbackHostHeader(good), true, `Expected true for ${good}`);
